@@ -1,15 +1,17 @@
 # BriefReady — CodeAstra India 2026 (Team Runtime Rebels)
 
-BriefReady converts vague client project requests into structured, evidence-backed project briefs, actionable deliverables checklists, and client clarification questions.
+BriefReady is an AI-powered project brief generator that transforms unclear client requests into clear and well-organized project briefs. It helps teams identify important requirements, prepare deliverable checklists, and generate clarification questions to better understand client expectations.
 
 ## Architecture
 
-- **`frontend/`**: React + Vite + Tailwind CSS v4 + Lucide React application.
-  - Connects to the backend via `POST /api/analyze` (using Vite's `/api` proxy in local dev or `VITE_API_BASE_URL` in production).
-  - Preserves `originalRequest` verbatim and verifies every `evidenceQuote` client-side as well as server-side.
-- **`backend/`**: Python + FastAPI + Pydantic + OpenAI-compatible AI pipeline.
-  - `POST /api/analyze`: Validates input, runs structured AI extraction, enforces server-side substring evidence validation (demoting unverified confirmed items and stripping fabricated quotes), and returns JSON matching `API_CONTRACT.md`.
-  - `GET /api/health`: Returns service health and non-secret AI configuration status.
+- **`frontend/`**: Built using React, Vite, Tailwind CSS v4, and Lucide React.
+  - Communicates with the backend through the `POST /api/analyze` endpoint.
+  - Uses Vite's `/api` proxy during local development or `VITE_API_BASE_URL` in production.
+  - Keeps the original client request unchanged and checks evidence quotes on the client side.
+
+- **`backend/`**: Developed using Python, FastAPI, Pydantic, and an OpenAI-compatible AI pipeline.
+  - `POST /api/analyze`: Processes client requests, extracts project requirements, validates evidence, and returns structured JSON according to `API_CONTRACT.md`.
+  - `GET /api/health`: Checks backend availability and provides non-secret AI configuration information.
 
 ## Local Development
 
@@ -34,7 +36,7 @@ copy .env.example .env
 npm run dev
 ```
 
-Open `http://localhost:5173`. Vite proxies `/api/*` requests to `http://127.0.0.1:8000`.
+Open `http://localhost:5173` in your browser. The frontend uses Vite to forward API requests to the local backend.
 
 ## Running Tests & Checks
 
@@ -57,21 +59,23 @@ npm run build
 
 ### Backend (Render)
 
-Configured via `render.yaml` at the repository root:
+The backend deployment is configured through `render.yaml` in the repository root.
+
 - **Build Command**: `pip install -r backend/requirements.txt`
 - **Start Command**: `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
 - **Health Check Path**: `/api/health`
 - **Required Environment Variables**:
-  - `OPENAI_API_KEY`: Your AI provider API key (keep secret).
-  - `CORS_ORIGINS`: Comma-separated allowed frontend origin(s), e.g., your deployed Vercel origin.
+  - `OPENAI_API_KEY`: Your AI provider API key. Keep it private.
+  - `CORS_ORIGINS`: Allowed frontend origin(s), separated by commas.
   - Optional: `OPENAI_MODEL`, `OPENAI_BASE_URL`, `AI_PROVIDER`, `AI_TIMEOUT_SECONDS`.
 
 ### Frontend (Vercel)
 
-Configured with `frontend/vercel.json`:
+The frontend deployment is configured through `frontend/vercel.json`.
+
 - **Root Directory**: `frontend`
 - **Build Command**: `npm run build`
 - **Output Directory**: `dist`
 - **Environment Variables**:
-  - `VITE_API_BASE_URL`: Your deployed Render backend base URL (no trailing slash).
+  - `VITE_API_BASE_URL`: Your deployed Render backend URL, without a trailing slash.
   - `VITE_USE_SAMPLE_FALLBACK`: `false`
