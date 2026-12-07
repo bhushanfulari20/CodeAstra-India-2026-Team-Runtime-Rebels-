@@ -143,6 +143,13 @@ This document defines the HTTP JSON contract between the **BriefReady React fron
 | `projectBrief` | `ProjectBrief` | Yes | Structured editable brief sections. |
 | `deliverables` | `DeliverableItem[]` | Yes | Actionable project deliverables (`completed` defaults to `false`). |
 | `clientQuestions` | `ClientQuestionItem[]` | Yes | Clarification questions grouped by `group` (e.g., `"Scope & Catalog"`, `"Timeline & Budget"`). |
+| `evidenceValidation` | `EvidenceValidationSummary` | Optional | Server-side programmatic quote verification counts (`totalConfirmedCandidates`, `verifiedConfirmedCount`, `rejectedConfirmedCount`, `unclearQuotesVerifiedCount`, `unclearQuotesClearedCount`, `missingEvidenceClearedCount`, `allConfirmedVerified`). |
+
+---
+
+## 2. Health Check (`GET /api/health`)
+
+Returns backend health and non-secret AI provider configuration status (`aiConfigured`, `aiProvider`, `model`, `environment`, `timestamp`). Never returns API keys or credentials.
 
 ---
 
@@ -150,13 +157,15 @@ This document defines the HTTP JSON contract between the **BriefReady React fron
 
 | Status | When | Body |
 | :--- | :--- | :--- |
-| `400 Bad Request` | Missing or too-short `requestText` | `{ "error": { "code": "INVALID_INPUT", "message": "Please provide at least 10 characters describing the client request." } }` |
+| `400 Bad Request` | Missing, empty, too-short, or oversized `requestText` | `{ "error": { "code": "INVALID_INPUT", "message": "Please provide at least 10 characters describing the client request." } }` |
+| `413 Payload Too Large` | Request body exceeds `MAX_BODY_BYTES` | `{ "error": { "code": "PAYLOAD_TOO_LARGE", "message": "Request payload exceeds the allowed size limit." } }` |
 | `422 Unprocessable Entity` | Input cannot be parsed/analyzed | `{ "error": { "code": "UNPROCESSABLE_REQUEST", "message": "Unable to extract requirements from the provided text." } }` |
-| `500` / `503` | Server or upstream AI error | `{ "error": { "code": "ANALYSIS_FAILED", "message": "Analysis service is temporarily unavailable. Please try again." } }` |
+| `429 Too Many Requests` | Rate limit or AI provider quota reached | `{ "error": { "code": "RATE_LIMITED", "message": "Too many analysis requests. Please wait a moment before trying again." } }` |
+| `502` / `503` / `504` | AI configuration missing, invalid AI output, timeout, or upstream error | `{ "error": { "code": "ANALYSIS_FAILED", "message": "Analysis service is temporarily unavailable. Please try again." } }` |
 
 ---
 
-## 2. Backend CORS & Local Integration Notes (for Backend Teammate)
+## 3. Backend CORS & Local Integration Notes
 
 If running the backend separately (e.g. FastAPI on `http://localhost:8000` or Express on `http://localhost:8000`):
 1. Enable CORS for `http://localhost:5173` (Vite dev server) or expose `POST /api/analyze` on port `8000` so the Vite dev proxy forwards `/api/*` automatically.

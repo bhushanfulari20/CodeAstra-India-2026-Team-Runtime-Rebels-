@@ -55,18 +55,27 @@ function normalizeRequirementList(items, prefix) {
     title: item?.title || 'Untitled item',
     explanation: item?.explanation || '',
     evidenceQuote: item?.evidenceQuote ?? null,
+    evidenceVerified:
+      typeof item?.evidenceVerified === 'boolean' ? item.evidenceVerified : null,
     impact: item?.impact || null,
   }));
 }
 
 function normalizeAnalysisResponse(payload, fallbackRequestText) {
-  if (!payload || typeof payload !== 'object') {
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload) ||
+    !payload.projectBrief ||
+    typeof payload.projectBrief !== 'object' ||
+    Array.isArray(payload.projectBrief)
+  ) {
     throw new BriefApiError('Received an unexpected response format from the server.', {
       code: 'INVALID_RESPONSE',
     });
   }
 
-  const brief = payload.projectBrief || {};
+  const brief = payload.projectBrief;
 
   return {
     analysisId: payload.analysisId || `brief-${Date.now()}`,
@@ -77,6 +86,7 @@ function normalizeAnalysisResponse(payload, fallbackRequestText) {
     confirmedRequirements: normalizeRequirementList(payload.confirmedRequirements, 'conf'),
     unclearRequirements: normalizeRequirementList(payload.unclearRequirements, 'unc'),
     missingDecisions: normalizeRequirementList(payload.missingDecisions, 'miss'),
+    evidenceValidation: payload.evidenceValidation || null,
     projectBrief: {
       title: brief.title || 'Project Brief',
       summary: brief.summary || '',
