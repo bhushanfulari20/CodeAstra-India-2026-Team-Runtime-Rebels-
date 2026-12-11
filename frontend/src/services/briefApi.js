@@ -7,7 +7,11 @@ const MIN_REQUEST_LENGTH = 10;
 const MAX_REQUEST_LENGTH = 10000;
 
 export const API_CONFIG = {
-  baseUrl: (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, ''),
+  baseUrl: (
+    import.meta.env.VITE_API_BASE_URL ||
+    import.meta.env.VITE_API_URL ||
+    ''
+  ).replace(/\/+$/, ''),
   analyzePath: '/api/analyze',
   useSampleFallback: import.meta.env.VITE_USE_SAMPLE_FALLBACK === 'true',
 };

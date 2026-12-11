@@ -12,9 +12,9 @@ services:
       - key: LOG_LEVEL
         value: INFO
       - key: AI_PROVIDER
-        value: openai
-      - key: OPENAI_MODEL
-        value: gpt-4o-mini
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-3.1-flash-lite
       - key: AI_TIMEOUT_SECONDS
         value: "45"
       - key: AI_TEMPERATURE
@@ -27,6 +27,8 @@ services:
         value: "20"
       - key: RATE_LIMIT_WINDOW_SECONDS
         value: "60"
+      - key: GEMINI_API_KEY
+        sync: false
       - key: OPENAI_API_KEY
         sync: false
       - key: OPENAI_BASE_URL
