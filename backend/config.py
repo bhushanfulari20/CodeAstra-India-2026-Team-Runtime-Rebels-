@@ -71,6 +71,7 @@ class Settings:
     rate_limit_enabled: bool
     rate_limit_requests: int
     rate_limit_window_seconds: int
+    database_path: str = "backend/data/briefready.db"
 
     @property
     def is_ai_configured(self) -> bool:
@@ -120,6 +121,9 @@ def load_settings() -> Settings:
         base_url = raw_base_url.strip() if raw_base_url and raw_base_url.strip() else None
         model = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
 
+    default_db_path = str(BACKEND_DIR / "data" / "briefready.db")
+    raw_db_path = (os.getenv("DATABASE_PATH") or os.getenv("BRIEFS_DB_PATH") or "").strip()
+
     return Settings(
         app_name="BriefReady API",
         app_version="1.0.0",
@@ -141,6 +145,7 @@ def load_settings() -> Settings:
         rate_limit_window_seconds=max(
             1, _parse_int(os.getenv("RATE_LIMIT_WINDOW_SECONDS"), 60)
         ),
+        database_path=raw_db_path or default_db_path,
     )
 
 

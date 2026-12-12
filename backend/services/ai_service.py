@@ -17,7 +17,7 @@ from openai import (
 from pydantic import ValidationError
 
 from backend.config import Settings
-from backend.models.schemas import RawAIAnalysisOutput
+from backend.models.schemas import DEFAULT_INDUSTRY, RawAIAnalysisOutput, normalize_industry
 from backend.prompts.analysis_prompt import SYSTEM_PROMPT, build_analysis_user_prompt
 
 logger = logging.getLogger("briefready.ai")
@@ -152,6 +152,7 @@ class AIAnalysisClient:
         client: AsyncOpenAI,
         request_text: str,
         *,
+        industry: str = DEFAULT_INDUSTRY,
         use_json_format: bool,
         use_reasoning_effort: bool = True,
     ) -> str:
@@ -161,7 +162,13 @@ class AIAnalysisClient:
             "max_tokens": self.settings.ai_max_tokens,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": build_analysis_user_prompt(request_text)},
+                {
+                    "role": "user",
+                    "content": build_analysis_user_prompt(
+                        request_text,
+                        industry=industry,
+                    ),
+                },
             ],
         }
         if use_json_format:
@@ -177,8 +184,13 @@ class AIAnalysisClient:
             raise AIInvalidResponseError()
         return content
 
-    async def generate_raw_analysis(self, request_text: str) -> RawAIAnalysisOutput:
-        """Send client request text to the configured LLM and validate raw JSON."""
+    async def generate_raw_analysis(
+        self,
+        request_text: str,
+        industry: str = DEFAULT_INDUSTRY,
+    ) -> RawAIAnalysisOutput:
+        """Send client request text and industry context to the configured LLM and validate raw JSON."""
+        normalized_industry = normalize_industry(industry)
         client = self._get_client()
 
         try:
@@ -186,6 +198,7 @@ class AIAnalysisClient:
                 raw_content = await self._request_completion(
                     client,
                     request_text,
+                    industry=normalized_industry,
                     use_json_format=True,
                 )
             except BadRequestError as exc:
@@ -196,6 +209,7 @@ class AIAnalysisClient:
                     raw_content = await self._request_completion(
                         client,
                         request_text,
+                        industry=normalized_industry,
                         use_json_format="response_format" not in err_text,
                         use_reasoning_effort="reasoning_effort" not in err_text,
                     )

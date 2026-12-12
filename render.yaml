@@ -35,3 +35,5 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false
+      - key: DATABASE_PATH
+        value: /tmp/briefready.db

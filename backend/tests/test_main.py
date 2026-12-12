@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
+import pytest
 
 from backend.config import Settings
 from backend.main import create_app
@@ -10,6 +11,7 @@ from backend.models.schemas import (
     AnalysisResponse,
     ClientQuestion,
     ConfirmedRequirement,
+    ConflictItem,
     Deliverable,
     EvidenceValidationSummary,
     MissingDecision,
@@ -44,15 +46,17 @@ def _test_settings(**overrides) -> Settings:
         "rate_limit_enabled": False,
         "rate_limit_requests": 20,
         "rate_limit_window_seconds": 60,
+        "database_path": ":memory:",
     }
     defaults.update(overrides)
     return Settings(**defaults)
 
 
-def _sample_response(original_request: str) -> AnalysisResponse:
+def _sample_response(original_request: str, industry: str = "retail") -> AnalysisResponse:
     return AnalysisResponse(
         analysisId="brief_20261207_abc123",
         analyzedAt="2026-12-07T09:30:00Z",
+        industry=industry,
         originalRequest=original_request,
         confirmedRequirements=[
             ConfirmedRequirement(
@@ -299,3 +303,90 @@ def test_payload_size_limit_returns_413():
     response = client.post("/api/analyze", json=oversized)
     assert response.status_code == 413
     assert response.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
+
+
+@pytest.mark.parametrize("industry", ["healthcare", "education", "finance", "retail"])
+def test_analyze_accepts_all_supported_industries(industry: str):
+    mock_service = AsyncMock()
+    req_text = "We need a secure web portal tailored to our organization workflows."
+    mock_service.analyze_request.return_value = _sample_response(
+        req_text, industry=industry
+    )
+
+    app = create_app(settings=_test_settings(), analysis_service=mock_service)
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/analyze",
+        json={"requestText": req_text, "industry": industry.upper()},
+    )
+    assert response.status_code == 200
+    assert response.json()["industry"] == industry
+    mock_service.analyze_request.assert_awaited_once_with(req_text, industry=industry)
+
+
+def test_analyze_defaults_missing_industry_to_retail():
+    mock_service = AsyncMock()
+    req_text = "We need a storefront website where customers can browse and pay."
+    mock_service.analyze_request.return_value = _sample_response(req_text, industry="retail")
+
+    app = create_app(settings=_test_settings(), analysis_service=mock_service)
+    client = TestClient(app)
+
+    response = client.post("/api/analyze", json={"requestText": req_text})
+    assert response.status_code == 200
+    assert response.json()["industry"] == "retail"
+    mock_service.analyze_request.assert_awaited_once_with(req_text, industry="retail")
+
+
+def test_analyze_invalid_industry_returns_400():
+    app = create_app(settings=_test_settings())
+    client = TestClient(app)
+
+    for bad_industry in ("gaming", "", 123):
+        response = client.post(
+            "/api/analyze",
+            json={
+                "requestText": "We need a web application for our team.",
+                "industry": bad_industry,
+            },
+        )
+        assert response.status_code == 400
+        body = response.json()
+        assert body["error"]["code"] == "INVALID_INPUT"
+        assert "Unsupported industry" in body["error"]["message"]
+
+
+def test_analyze_returns_conflicts_in_contract_response():
+    mock_service = AsyncMock()
+    req_text = "We need patient records without logins."
+    sample = _sample_response(req_text, industry="healthcare")
+    sample.conflicts = [
+        ConflictItem(
+            id="conflict-1",
+            requirement_a="No patient login",
+            requirement_b="Protected medical records",
+            explanation="Medical records require authentication.",
+            severity="high",
+            clarification_question="Should patient records require login?",
+            evidence_quote_a="without logins",
+            evidence_quote_a_verified=True,
+            evidence_quote_b="patient records",
+            evidence_quote_b_verified=True,
+        )
+    ]
+    mock_service.analyze_request.return_value = sample
+
+    app = create_app(settings=_test_settings(), analysis_service=mock_service)
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/analyze",
+        json={"requestText": req_text, "industry": "healthcare"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["conflicts"]) == 1
+    assert data["conflicts"][0]["severity"] == "high"
+    assert data["conflicts"][0]["requirement_a"] == "No patient login"
+    assert data["conflicts"][0]["evidence_quote_a_verified"] is True

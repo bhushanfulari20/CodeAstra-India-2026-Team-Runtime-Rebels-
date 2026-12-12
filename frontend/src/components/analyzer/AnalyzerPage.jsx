@@ -4,8 +4,9 @@ import {
   API_CONFIG,
   analyzeProjectRequest,
   BriefApiError,
+  DEFAULT_INDUSTRY,
   getSampleAnalysis,
-  SAMPLE_CLIENT_REQUEST,
+  getSampleClientRequest,
   validateRequestText,
 } from '../../services/briefApi';
 import { Badge } from '../ui/Badge';
@@ -17,12 +18,17 @@ import { RequestInput } from './RequestInput';
 
 export function AnalyzerPage({
   initialRequestText = '',
+  industry = DEFAULT_INDUSTRY,
+  onIndustryChange,
   onAnalysisSuccess,
   onBackHome,
 }) {
   const [requestText, setRequestText] = useState(initialRequestText);
+  const [uncontrolledIndustry, setUncontrolledIndustry] = useState(industry);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  const selectedIndustry = onIndustryChange ? industry : uncontrolledIndustry;
 
   const textareaRef = useRef(null);
   const abortControllerRef = useRef(null);
@@ -33,6 +39,18 @@ export function AnalyzerPage({
       abortControllerRef.current?.abort();
     };
   }, []);
+
+  const handleIndustryChange = (nextIndustry) => {
+    if (isLoading) return;
+    if (onIndustryChange) {
+      onIndustryChange(nextIndustry);
+    } else {
+      setUncontrolledIndustry(nextIndustry);
+    }
+    if (error?.code === 'VALIDATION_ERROR') {
+      setError(null);
+    }
+  };
 
   const handleTextChange = (nextText) => {
     setRequestText(nextText);
@@ -50,14 +68,14 @@ export function AnalyzerPage({
 
   const handleInsertExample = () => {
     if (isLoading) return;
-    setRequestText(SAMPLE_CLIENT_REQUEST);
+    setRequestText(getSampleClientRequest(selectedIndustry));
     setError(null);
     textareaRef.current?.focus();
   };
 
   const handleLoadSampleBrief = () => {
     if (isLoading) return;
-    const sampleResult = getSampleAnalysis();
+    const sampleResult = getSampleAnalysis(selectedIndustry);
     onAnalysisSuccess(sampleResult, sampleResult.originalRequest);
   };
 
@@ -86,6 +104,7 @@ export function AnalyzerPage({
 
     try {
       const result = await analyzeProjectRequest(requestText, {
+        industry: selectedIndustry,
         signal: controller.signal,
       });
 
@@ -145,6 +164,8 @@ export function AnalyzerPage({
       <Card className="space-y-5 p-5 sm:p-8">
         <RequestInput
           value={requestText}
+          industry={selectedIndustry}
+          onIndustryChange={handleIndustryChange}
           onChange={handleTextChange}
           onClear={handleClear}
           onInsertExample={handleInsertExample}

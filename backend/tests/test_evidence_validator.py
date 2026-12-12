@@ -3,10 +3,12 @@
 from backend.models.schemas import (
     ProjectBrief,
     RawAIAnalysisOutput,
+    RawConflictCandidate,
     RawMissingDecisionCandidate,
     RawRequirementCandidate,
 )
 from backend.utils.evidence_validator import (
+    validate_and_sanitize_conflicts,
     validate_and_sanitize_requirements,
     verify_evidence_quote,
 )
@@ -153,3 +155,47 @@ def test_validate_and_sanitize_demotes_unverified_confirmed_and_clears_missing()
     assert summary.unclearQuotesClearedCount == 1
     assert summary.missingEvidenceClearedCount == 1
     assert summary.allConfirmedVerified is False
+
+
+def test_validate_and_sanitize_conflicts_verifies_quotes_and_normalizes_severity():
+    original = (
+        "We need a clinic portal without requiring patient logins, "
+        "while letting patients view their medical records securely."
+    )
+    raw = RawAIAnalysisOutput(
+        conflicts=[
+            RawConflictCandidate(
+                id="c1",
+                requirement_a="No patient login required",
+                requirement_b="Secure medical records access",
+                explanation="Unauthenticated access conflicts with protecting medical records.",
+                severity="HIGH",
+                clarification_question="Should medical records require patient login?",
+                evidence_quote_a="without requiring patient logins",
+                evidence_quote_b="invented non-verbatim quote",
+            ),
+            RawConflictCandidate(
+                id="c2",
+                requirement_a="Only one side provided",
+                requirement_b="",
+                explanation="Incomplete conflict should be dropped.",
+                severity="low",
+                clarification_question="Ignored?",
+            ),
+        ],
+        projectBrief=_sample_brief(),
+    )
+
+    conflicts, verified_count, cleared_count = validate_and_sanitize_conflicts(
+        raw, original
+    )
+
+    assert len(conflicts) == 1
+    assert conflicts[0].id == "conflict-1"
+    assert conflicts[0].severity == "high"
+    assert conflicts[0].evidence_quote_a == "without requiring patient logins"
+    assert conflicts[0].evidence_quote_a_verified is True
+    assert conflicts[0].evidence_quote_b is None
+    assert conflicts[0].evidence_quote_b_verified is False
+    assert verified_count == 1
+    assert cleared_count == 1

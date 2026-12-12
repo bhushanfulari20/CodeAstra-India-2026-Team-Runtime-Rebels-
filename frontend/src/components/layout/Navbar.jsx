@@ -103,15 +103,26 @@ export function Navbar({ activeView, onNavigateSection, onOpenAnalyzer }) {
             ))}
           </nav>
           <div className="mt-3 border-t border-slate-100 pt-3">
-            <Button
-              variant="primary"
-              size="md"
-              className="w-full"
-              onClick={handleGetStarted}
-            >
-              Get Started
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </Button>
+            {activeView === 'analyzer' ? (
+              <Button
+                variant="secondary"
+                size="md"
+                className="w-full"
+                onClick={() => handleSectionClick('home')}
+              >
+                Back to Home
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="md"
+                className="w-full"
+                onClick={handleGetStarted}
+              >
+                Get Started
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            )}
           </div>
         </div>
       )}

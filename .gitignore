@@ -20,3 +20,9 @@ dist-ssr/
 *.log
 .DS_Store
 Thumbs.db
+
+# Local SQLite database files
+*.db
+*.db-shm
+*.db-wal
+backend/data/

@@ -5,6 +5,7 @@ import {
   Quote,
   RotateCcw,
 } from 'lucide-react';
+import { getIndustryOption } from '../../services/briefApi';
 import {
   createInitialEditedBrief,
   formatCompleteBriefText,
@@ -16,8 +17,10 @@ import { CopyButton } from '../ui/CopyButton';
 import { BriefSection } from './BriefSection';
 import { ClientQuestions } from './ClientQuestions';
 import { DeliverablesChecklist } from './DeliverablesChecklist';
+import { ShareBriefPanel } from './ShareBriefPanel';
 
 const SECTION_LINKS = [
+  { id: 'share-review-section', label: 'Share & Review' },
   { id: 'brief-content-section', label: 'Project Brief' },
   { id: 'deliverables-section', label: 'Deliverables' },
   { id: 'questions-section', label: 'Client Questions' },
@@ -29,6 +32,10 @@ export function BriefEditor({
   originalRequest,
   editedBrief,
   deliverables,
+  sharedSession,
+  onBriefShared,
+  onRevisionSaved,
+  onOpenSharedView,
   onUpdateBriefField,
   onResetBrief,
   onToggleDeliverable,
@@ -57,6 +64,7 @@ export function BriefEditor({
   }
 
   const isSample = Boolean(analysisResult.isSampleData);
+  const industryOption = getIndustryOption(analysisResult.industry);
   const baselineBrief = createInitialEditedBrief(analysisResult);
   const effectiveOriginalRequest =
     originalRequest || analysisResult.originalRequest || '';
@@ -158,9 +166,12 @@ export function BriefEditor({
             </p>
           </div>
 
-          <Badge tone={isSample ? 'unclear' : 'brand'}>
-            {isSample ? 'Sample Data' : 'Editable Brief'}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="neutral">Industry: {industryOption.label}</Badge>
+            <Badge tone={isSample ? 'unclear' : 'brand'}>
+              {isSample ? 'Sample Data' : 'Editable Brief'}
+            </Badge>
+          </div>
         </div>
 
         <nav
@@ -179,6 +190,20 @@ export function BriefEditor({
           ))}
         </nav>
       </Card>
+
+      {/* Collaborative Share & Review Panel */}
+      <div id="share-review-section" className="scroll-mt-24">
+        <ShareBriefPanel
+          analysisResult={analysisResult}
+          originalRequest={effectiveOriginalRequest}
+          editedBrief={editedBrief}
+          deliverables={deliverables}
+          sharedSession={sharedSession}
+          onBriefShared={onBriefShared}
+          onRevisionSaved={onRevisionSaved}
+          onOpenSharedView={onOpenSharedView}
+        />
+      </div>
 
       {/* Editable brief sections */}
       <div id="brief-content-section" className="scroll-mt-24 space-y-5">

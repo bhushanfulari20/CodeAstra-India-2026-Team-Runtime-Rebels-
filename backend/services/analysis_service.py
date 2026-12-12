@@ -4,14 +4,19 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from backend.models.schemas import (
+    DEFAULT_INDUSTRY,
     AnalysisResponse,
     ClientQuestion,
     Deliverable,
     ProjectBrief,
     RawAIAnalysisOutput,
+    normalize_industry,
 )
 from backend.services.ai_service import AIAnalysisClient
-from backend.utils.evidence_validator import validate_and_sanitize_requirements
+from backend.utils.evidence_validator import (
+    validate_and_sanitize_conflicts,
+    validate_and_sanitize_requirements,
+)
 
 
 def _clean_string_list(items: list[str]) -> list[str]:
@@ -21,11 +26,23 @@ def _clean_string_list(items: list[str]) -> list[str]:
 def build_analysis_response(
     raw_output: RawAIAnalysisOutput,
     original_request: str,
+    industry: str = DEFAULT_INDUSTRY,
 ) -> AnalysisResponse:
     """Apply server-side evidence validation and normalize IDs/timestamps."""
+    normalized_industry = normalize_industry(industry)
     confirmed, unclear, missing, validation_summary = validate_and_sanitize_requirements(
         raw_output,
         original_request,
+    )
+    conflicts, conflict_quotes_verified, conflict_quotes_cleared = (
+        validate_and_sanitize_conflicts(raw_output, original_request)
+    )
+    validation_summary = validation_summary.model_copy(
+        update={
+            "conflictsCount": len(conflicts),
+            "conflictQuotesVerifiedCount": conflict_quotes_verified,
+            "conflictQuotesClearedCount": conflict_quotes_cleared,
+        }
     )
 
     confirmed_scope = _clean_string_list(raw_output.projectBrief.confirmedScope)
@@ -88,10 +105,12 @@ def build_analysis_response(
     return AnalysisResponse(
         analysisId=analysis_id,
         analyzedAt=analyzed_at,
+        industry=normalized_industry,
         originalRequest=original_request,
         confirmedRequirements=confirmed,
         unclearRequirements=unclear,
         missingDecisions=missing,
+        conflicts=conflicts,
         projectBrief=project_brief,
         deliverables=deliverables,
         clientQuestions=client_questions,
@@ -105,7 +124,19 @@ class AnalysisService:
     def __init__(self, ai_client: AIAnalysisClient) -> None:
         self.ai_client = ai_client
 
-    async def analyze_request(self, request_text: str) -> AnalysisResponse:
+    async def analyze_request(
+        self,
+        request_text: str,
+        industry: str = DEFAULT_INDUSTRY,
+    ) -> AnalysisResponse:
         """Analyze client project request and return a validated AnalysisResponse."""
-        raw_output = await self.ai_client.generate_raw_analysis(request_text)
-        return build_analysis_response(raw_output, original_request=request_text)
+        normalized_industry = normalize_industry(industry)
+        raw_output = await self.ai_client.generate_raw_analysis(
+            request_text,
+            industry=normalized_industry,
+        )
+        return build_analysis_response(
+            raw_output,
+            original_request=request_text,
+            industry=normalized_industry,
+        )

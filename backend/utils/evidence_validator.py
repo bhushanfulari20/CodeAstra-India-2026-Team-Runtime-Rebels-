@@ -4,10 +4,12 @@ from typing import Optional
 
 from backend.models.schemas import (
     ConfirmedRequirement,
+    ConflictItem,
     EvidenceValidationSummary,
     MissingDecision,
     RawAIAnalysisOutput,
     UnclearRequirement,
+    normalize_severity,
 )
 
 
@@ -173,3 +175,76 @@ def validate_and_sanitize_requirements(
     )
 
     return confirmed_items, unclear_items, missing_items, summary
+
+
+def validate_and_sanitize_conflicts(
+    raw_output: RawAIAnalysisOutput,
+    original_request: str,
+) -> tuple[list[ConflictItem], int, int]:
+    """Validate conflict candidates and verify evidence quotes against original_request.
+
+    Incomplete conflict candidates (missing either side) are safely skipped.
+    Evidence quotes are retained only when found verbatim in original_request.
+    """
+    validated_conflicts: list[ConflictItem] = []
+    quotes_verified_count = 0
+    quotes_cleared_count = 0
+
+    for candidate in raw_output.conflicts:
+        req_a = candidate.requirement_a.strip()
+        req_b = candidate.requirement_b.strip()
+        if not req_a or not req_b:
+            continue
+
+        explanation = (
+            candidate.explanation.strip()
+            or "These two requirements may be incompatible without further scope clarification."
+        )
+        clarification_question = (
+            candidate.clarification_question.strip()
+            or f'How should the team prioritize between "{req_a}" and "{req_b}"?'
+        )
+        severity = normalize_severity(candidate.severity)
+
+        has_raw_a = (
+            isinstance(candidate.evidence_quote_a, str)
+            and bool(candidate.evidence_quote_a.strip())
+        )
+        verified_a, exact_a = verify_evidence_quote(
+            candidate.evidence_quote_a,
+            original_request,
+        )
+        if verified_a and exact_a is not None:
+            quotes_verified_count += 1
+        elif has_raw_a:
+            quotes_cleared_count += 1
+
+        has_raw_b = (
+            isinstance(candidate.evidence_quote_b, str)
+            and bool(candidate.evidence_quote_b.strip())
+        )
+        verified_b, exact_b = verify_evidence_quote(
+            candidate.evidence_quote_b,
+            original_request,
+        )
+        if verified_b and exact_b is not None:
+            quotes_verified_count += 1
+        elif has_raw_b:
+            quotes_cleared_count += 1
+
+        validated_conflicts.append(
+            ConflictItem(
+                id=f"conflict-{len(validated_conflicts) + 1}",
+                requirement_a=req_a,
+                requirement_b=req_b,
+                explanation=explanation,
+                severity=severity,
+                clarification_question=clarification_question,
+                evidence_quote_a=exact_a,
+                evidence_quote_a_verified=verified_a and exact_a is not None,
+                evidence_quote_b=exact_b,
+                evidence_quote_b_verified=verified_b and exact_b is not None,
+            )
+        )
+
+    return validated_conflicts, quotes_verified_count, quotes_cleared_count

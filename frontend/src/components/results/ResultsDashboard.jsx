@@ -6,11 +6,13 @@ import {
   FileText,
   Quote,
 } from 'lucide-react';
+import { getIndustryOption } from '../../services/briefApi';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { AnalysisSummary } from './AnalysisSummary';
 import { ConfirmedRequirements } from './ConfirmedRequirements';
+import { ConflictDetection } from './ConflictDetection';
 import { MissingDecisions } from './MissingDecisions';
 import { UnclearRequirements } from './UnclearRequirements';
 
@@ -57,9 +59,11 @@ export function ResultsDashboard({
   const confirmed = analysisResult.confirmedRequirements || [];
   const unclear = analysisResult.unclearRequirements || [];
   const missing = analysisResult.missingDecisions || [];
+  const conflicts = analysisResult.conflicts || [];
   const totalFindings = confirmed.length + unclear.length + missing.length;
   const formattedDate = formatAnalyzedDate(analysisResult.analyzedAt);
   const isSample = Boolean(analysisResult.isSampleData);
+  const industryOption = getIndustryOption(analysisResult.industry);
 
   return (
     <section className="mx-auto max-w-6xl space-y-8 px-4 py-10 sm:px-6 sm:py-12 lg:px-8">
@@ -71,6 +75,7 @@ export function ResultsDashboard({
         </Button>
 
         <div className="flex flex-wrap items-center gap-3">
+          <Badge tone="brand">Industry: {industryOption.label}</Badge>
           <Badge tone={isSample ? 'unclear' : 'confirmed'}>
             {isSample ? 'Sample Demonstration Data' : 'Analysis Dashboard'}
           </Badge>
@@ -125,7 +130,8 @@ export function ResultsDashboard({
             <div>
               <span className="font-semibold text-slate-900">Summary: </span>
               {totalFindings} classified{' '}
-              {totalFindings === 1 ? 'finding' : 'findings'}
+              {totalFindings === 1 ? 'finding' : 'findings'} ·{' '}
+              {conflicts.length} {conflicts.length === 1 ? 'conflict' : 'conflicts'}
             </div>
             <div>
               <span className="font-semibold text-slate-900">Next output: </span>
@@ -171,6 +177,10 @@ export function ResultsDashboard({
           originalRequest={effectiveOriginalRequest}
         />
         <MissingDecisions items={missing} />
+        <ConflictDetection
+          items={conflicts}
+          originalRequest={effectiveOriginalRequest}
+        />
       </div>
 
       {/* Bottom footer actions */}

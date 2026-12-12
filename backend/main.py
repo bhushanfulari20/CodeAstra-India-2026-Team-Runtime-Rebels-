@@ -2,20 +2,30 @@
 
 from datetime import datetime, timezone
 import logging
+from typing import Optional
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.config import Settings, get_settings
+from backend.db.brief_store import BriefStoreError, SQLiteBriefStore
 from backend.models.schemas import (
     AnalysisResponse,
     AnalyzeRequest,
+    ApproveBriefRequest,
+    BriefRevisionsResponse,
+    CreateBriefRequest,
+    CreateBriefResponse,
+    CreateCommentRequest,
     ErrorDetail,
     ErrorResponse,
     HealthResponse,
+    RequestChangesRequest,
+    SaveBriefRevisionRequest,
+    SharedBrief,
 )
 from backend.services.ai_service import AIAnalysisClient, AIServiceError
 from backend.services.analysis_service import AnalysisService
@@ -50,9 +60,19 @@ def _extract_client_ip(request: Request) -> str:
     return "unknown"
 
 
+def _resolve_share_token(request: Request, token: Optional[str]) -> Optional[str]:
+    if isinstance(token, str) and token.strip():
+        return token.strip()
+    header_token = request.headers.get("x-share-token")
+    if isinstance(header_token, str) and header_token.strip():
+        return header_token.strip()
+    return None
+
+
 def create_app(
     settings: Settings | None = None,
     analysis_service: AnalysisService | None = None,
+    brief_store: SQLiteBriefStore | None = None,
 ) -> FastAPI:
     """Application factory for BriefReady FastAPI server."""
     active_settings = settings or get_settings()
@@ -74,18 +94,21 @@ def create_app(
     app.state.analysis_service = analysis_service or AnalysisService(
         AIAnalysisClient(active_settings)
     )
+    app.state.brief_store = brief_store or SQLiteBriefStore(
+        active_settings.database_path
+    )
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=active_settings.cors_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "Accept"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
+        allow_headers=["Content-Type", "Accept", "X-Share-Token"],
     )
 
     @app.middleware("http")
     async def enforce_request_limits(request: Request, call_next):
-        if request.method == "POST":
+        if request.method in {"POST", "PUT", "PATCH"}:
             content_length = request.headers.get("content-length")
             if content_length:
                 try:
@@ -148,6 +171,10 @@ def create_app(
     async def handle_ai_service_error(_: Request, exc: AIServiceError):
         return _error_json(exc.status_code, exc.code, exc.message)
 
+    @app.exception_handler(BriefStoreError)
+    async def handle_brief_store_error(_: Request, exc: BriefStoreError):
+        return _error_json(exc.status_code, exc.code, exc.message)
+
     @app.exception_handler(Exception)
     async def handle_unexpected_error(_: Request, exc: Exception):
         logger.error("Unhandled server error: %s", type(exc).__name__)
@@ -205,7 +232,174 @@ def create_app(
                 )
 
         service: AnalysisService = request.app.state.analysis_service
-        return await service.analyze_request(payload.requestText)
+        return await service.analyze_request(
+            payload.requestText,
+            industry=payload.industry,
+        )
+
+    @app.post(
+        "/api/briefs",
+        response_model=CreateBriefResponse,
+        status_code=status.HTTP_201_CREATED,
+        responses={400: {"model": ErrorResponse}, 413: {"model": ErrorResponse}},
+    )
+    async def create_shared_brief(
+        payload: CreateBriefRequest,
+        request: Request,
+    ) -> CreateBriefResponse:
+        store: SQLiteBriefStore = request.app.state.brief_store
+        return store.create_brief(payload)
+
+    @app.get(
+        "/api/briefs/{brief_id}",
+        response_model=SharedBrief,
+        responses={
+            401: {"model": ErrorResponse},
+            403: {"model": ErrorResponse},
+            404: {"model": ErrorResponse},
+        },
+    )
+    async def get_shared_brief(
+        brief_id: str,
+        request: Request,
+        token: Optional[str] = Query(default=None),
+    ) -> SharedBrief:
+        store: SQLiteBriefStore = request.app.state.brief_store
+        return store.get_brief(brief_id, _resolve_share_token(request, token))
+
+    @app.post(
+        "/api/briefs/{brief_id}/comments",
+        response_model=SharedBrief,
+        status_code=status.HTTP_201_CREATED,
+        responses={
+            400: {"model": ErrorResponse},
+            401: {"model": ErrorResponse},
+            403: {"model": ErrorResponse},
+            404: {"model": ErrorResponse},
+        },
+    )
+    async def add_brief_comment(
+        brief_id: str,
+        payload: CreateCommentRequest,
+        request: Request,
+        token: Optional[str] = Query(default=None),
+    ) -> SharedBrief:
+        store: SQLiteBriefStore = request.app.state.brief_store
+        return store.add_comment(
+            brief_id,
+            _resolve_share_token(request, token),
+            payload,
+        )
+
+    @app.post(
+        "/api/briefs/{brief_id}/request-changes",
+        response_model=SharedBrief,
+        responses={
+            400: {"model": ErrorResponse},
+            401: {"model": ErrorResponse},
+            403: {"model": ErrorResponse},
+            404: {"model": ErrorResponse},
+        },
+    )
+    async def request_brief_changes(
+        brief_id: str,
+        payload: RequestChangesRequest,
+        request: Request,
+        token: Optional[str] = Query(default=None),
+    ) -> SharedBrief:
+        store: SQLiteBriefStore = request.app.state.brief_store
+        return store.request_changes(
+            brief_id,
+            _resolve_share_token(request, token),
+            payload,
+        )
+
+    @app.post(
+        "/api/briefs/{brief_id}/approve",
+        response_model=SharedBrief,
+        responses={
+            400: {"model": ErrorResponse},
+            401: {"model": ErrorResponse},
+            403: {"model": ErrorResponse},
+            404: {"model": ErrorResponse},
+        },
+    )
+    async def approve_shared_brief(
+        brief_id: str,
+        payload: ApproveBriefRequest,
+        request: Request,
+        token: Optional[str] = Query(default=None),
+    ) -> SharedBrief:
+        store: SQLiteBriefStore = request.app.state.brief_store
+        return store.approve_brief(
+            brief_id,
+            _resolve_share_token(request, token),
+            payload,
+        )
+
+    @app.get(
+        "/api/briefs/{brief_id}/revisions",
+        response_model=BriefRevisionsResponse,
+        responses={
+            401: {"model": ErrorResponse},
+            403: {"model": ErrorResponse},
+            404: {"model": ErrorResponse},
+        },
+    )
+    async def get_brief_revisions(
+        brief_id: str,
+        request: Request,
+        token: Optional[str] = Query(default=None),
+    ) -> BriefRevisionsResponse:
+        store: SQLiteBriefStore = request.app.state.brief_store
+        return store.get_revisions(brief_id, _resolve_share_token(request, token))
+
+    @app.post(
+        "/api/briefs/{brief_id}/revisions",
+        response_model=SharedBrief,
+        status_code=status.HTTP_201_CREATED,
+        responses={
+            400: {"model": ErrorResponse},
+            401: {"model": ErrorResponse},
+            403: {"model": ErrorResponse},
+            404: {"model": ErrorResponse},
+        },
+    )
+    async def save_brief_revision(
+        brief_id: str,
+        payload: SaveBriefRevisionRequest,
+        request: Request,
+        token: Optional[str] = Query(default=None),
+    ) -> SharedBrief:
+        store: SQLiteBriefStore = request.app.state.brief_store
+        return store.save_revision(
+            brief_id,
+            _resolve_share_token(request, token),
+            payload,
+        )
+
+    @app.put(
+        "/api/briefs/{brief_id}",
+        response_model=SharedBrief,
+        responses={
+            400: {"model": ErrorResponse},
+            401: {"model": ErrorResponse},
+            403: {"model": ErrorResponse},
+            404: {"model": ErrorResponse},
+        },
+    )
+    async def update_shared_brief(
+        brief_id: str,
+        payload: SaveBriefRevisionRequest,
+        request: Request,
+        token: Optional[str] = Query(default=None),
+    ) -> SharedBrief:
+        store: SQLiteBriefStore = request.app.state.brief_store
+        return store.save_revision(
+            brief_id,
+            _resolve_share_token(request, token),
+            payload,
+        )
 
     return app
 

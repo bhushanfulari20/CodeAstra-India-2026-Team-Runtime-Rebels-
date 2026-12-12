@@ -20,6 +20,15 @@ from backend.config import (
     Settings,
     load_settings,
 )
+from backend.models.schemas import (
+    DEFAULT_INDUSTRY,
+    SUPPORTED_INDUSTRIES,
+    normalize_industry,
+)
+from backend.prompts.analysis_prompt import (
+    build_analysis_user_prompt,
+    get_industry_template,
+)
 from backend.services.ai_service import (
     AIAnalysisClient,
     AIConfigurationError,
@@ -304,4 +313,220 @@ def test_load_settings_rejects_placeholder_gemini_key(monkeypatch):
 
     settings = load_settings()
     assert settings.is_ai_configured is False
+
+
+@pytest.mark.parametrize(
+    ("industry", "expected_snippet"),
+    [
+        ("healthcare", "Patient data privacy"),
+        ("education", "Student, teacher, administrator"),
+        ("finance", "Transaction workflows"),
+        ("retail", "Product catalogue structure"),
+    ],
+)
+def test_industry_prompt_templates_cover_all_four_industries(industry, expected_snippet):
+    template = get_industry_template(industry)
+    assert template["id"] == industry
+    prompt = build_analysis_user_prompt("Build a web portal for our team.", industry=industry)
+    assert f"Selected Industry Context: {template['label']} ({industry})" in prompt
+    assert expected_snippet in prompt
+    assert "<<<CLIENT_REQUEST_START>>>" in prompt
+
+
+def test_normalize_industry_handles_defaults_case_and_invalid_values():
+    assert normalize_industry(None) == DEFAULT_INDUSTRY
+    assert SUPPORTED_INDUSTRIES == ("healthcare", "education", "finance", "retail")
+    assert normalize_industry("  Healthcare ") == "healthcare"
+    assert normalize_industry("FINANCE") == "finance"
+
+    for invalid in ("", "   ", "gaming", 123):
+        with pytest.raises(ValueError, match="Unsupported industry"):
+            normalize_industry(invalid)
+
+
+@pytest.mark.asyncio
+async def test_analysis_service_passes_selected_industry_to_prompt_and_response():
+    original = "We need a patient portal and appointment booking web app."
+    ai_json = """{
+      "confirmedRequirements": [
+        {
+          "id": "c1",
+          "title": "Patient portal and booking",
+          "explanation": "Explicitly requested by clinic.",
+          "evidenceQuote": "patient portal and appointment booking web app"
+        }
+      ],
+      "unclearRequirements": [],
+      "missingDecisions": [],
+      "projectBrief": {
+        "title": "Clinic Patient Portal",
+        "summary": "Build a patient portal and appointment booking web app.",
+        "confirmedScope": ["Patient portal and appointment booking"],
+        "pendingClarifications": [],
+        "assumptionsAndRisks": []
+      },
+      "deliverables": [],
+      "clientQuestions": []
+    }"""
+
+    mock_sdk = MagicMock()
+    mock_sdk.chat.completions.create = AsyncMock(
+        return_value=_mock_openai_response(ai_json)
+    )
+
+    service = AnalysisService(AIAnalysisClient(_make_settings(), client=mock_sdk))
+    result = await service.analyze_request(original, industry="healthcare")
+
+    assert result.industry == "healthcare"
+    assert result.confirmedRequirements[0].evidenceVerified is True
+    sent_messages = mock_sdk.chat.completions.create.call_args.kwargs["messages"]
+    assert "Selected Industry Context: Healthcare (healthcare)" in sent_messages[1]["content"]
+
+
+@pytest.mark.parametrize(
+    ("industry", "conflict_snippet"),
+    [
+        ("healthcare", "anonymous/no-login access"),
+        ("education", "open/public access"),
+        ("finance", "frictionless/no-verification transfers"),
+        ("retail", "guest-only/no-account checkout"),
+    ],
+)
+def test_industry_prompts_include_conflict_detection_guidance(industry, conflict_snippet):
+    prompt = build_analysis_user_prompt("Build a web portal.", industry=industry)
+    assert "Industry Conflict Detection Focus:" in prompt
+    assert conflict_snippet in prompt
+
+
+@pytest.mark.asyncio
+async def test_analysis_service_detects_conflicts_across_severities_and_validates_quotes():
+    original = (
+        "We need instant anonymous transfers and detailed audit reports for small businesses, "
+        "plus a quick rollout next week."
+    )
+    ai_json = """{
+      "confirmedRequirements": [],
+      "unclearRequirements": [],
+      "missingDecisions": [],
+      "conflicts": [
+        {
+          "requirement_a": "Instant anonymous transfers",
+          "requirement_b": "Detailed audit reports",
+          "explanation": "Anonymous transfers conflict with auditability.",
+          "severity": "high",
+          "clarification_question": "Should transfers require verified identities?",
+          "evidence_quote_a": "instant anonymous transfers",
+          "evidence_quote_b": "detailed audit reports"
+        },
+        {
+          "requirement_a": "Audit reporting scope",
+          "requirement_b": "Quick rollout next week",
+          "explanation": "Full audit reporting may exceed a 1-week timeline.",
+          "severity": "medium",
+          "clarification_question": "Can reporting be phased after launch?",
+          "evidence_quote_a": "detailed audit reports",
+          "evidence_quote_b": "quick rollout next week"
+        },
+        {
+          "requirement_a": "Small business focus",
+          "requirement_b": "Enterprise-style reporting wording",
+          "explanation": "Minor UX complexity trade-off.",
+          "severity": "low",
+          "clarification_question": "What level of report detail do small businesses need?",
+          "evidence_quote_a": "for small businesses",
+          "evidence_quote_b": "fabricated phrase"
+        }
+      ],
+      "projectBrief": {
+        "title": "Business Wallet Brief",
+        "summary": "Wallet platform with conflicting scope and timeline expectations.",
+        "confirmedScope": [],
+        "pendingClarifications": [],
+        "assumptionsAndRisks": []
+      },
+      "deliverables": [],
+      "clientQuestions": []
+    }"""
+
+    mock_sdk = MagicMock()
+    mock_sdk.chat.completions.create = AsyncMock(
+        return_value=_mock_openai_response(ai_json)
+    )
+
+    service = AnalysisService(AIAnalysisClient(_make_settings(), client=mock_sdk))
+    result = await service.analyze_request(original, industry="finance")
+
+    assert [c.severity for c in result.conflicts] == ["high", "medium", "low"]
+    assert result.conflicts[0].evidence_quote_a_verified is True
+    assert result.conflicts[0].evidence_quote_b_verified is True
+    assert result.conflicts[2].evidence_quote_b is None
+    assert result.conflicts[2].evidence_quote_b_verified is False
+    assert result.evidenceValidation.conflictsCount == 3
+    assert result.evidenceValidation.conflictQuotesVerifiedCount == 5
+    assert result.evidenceValidation.conflictQuotesClearedCount == 1
+
+
+@pytest.mark.asyncio
+async def test_analysis_service_returns_empty_conflicts_when_compatible_and_handles_malformed_conflicts():
+    original = "We need a simple course portal where teachers can upload PDF lessons."
+    ai_json = """{
+      "confirmedRequirements": [],
+      "unclearRequirements": [],
+      "missingDecisions": [],
+      "conflicts": null,
+      "projectBrief": {
+        "title": "Course Portal",
+        "summary": "Simple course portal.",
+        "confirmedScope": [],
+        "pendingClarifications": [],
+        "assumptionsAndRisks": []
+      },
+      "deliverables": [],
+      "clientQuestions": []
+    }"""
+
+    mock_sdk = MagicMock()
+    mock_sdk.chat.completions.create = AsyncMock(
+        return_value=_mock_openai_response(ai_json)
+    )
+    service = AnalysisService(AIAnalysisClient(_make_settings(), client=mock_sdk))
+    result = await service.analyze_request(original, industry="education")
+    assert result.conflicts == []
+    assert result.evidenceValidation.conflictsCount == 0
+
+    malformed_conflicts_json = """{
+      "confirmedRequirements": [],
+      "unclearRequirements": [],
+      "missingDecisions": [],
+      "conflicts": [
+        "bad-non-dict-entry",
+        {"requirement_a": "Missing B", "requirement_b": ""},
+        {
+          "requirement_a": "Public portal",
+          "requirement_b": "Private student grades",
+          "explanation": "",
+          "severity": "extreme",
+          "clarification_question": ""
+        }
+      ],
+      "projectBrief": {
+        "title": "Course Portal",
+        "summary": "Simple course portal.",
+        "confirmedScope": [],
+        "pendingClarifications": [],
+        "assumptionsAndRisks": []
+      },
+      "deliverables": [],
+      "clientQuestions": []
+    }"""
+
+    mock_sdk.chat.completions.create = AsyncMock(
+        return_value=_mock_openai_response(malformed_conflicts_json)
+    )
+    malformed_result = await service.analyze_request(original, industry="education")
+    assert len(malformed_result.conflicts) == 1
+    assert malformed_result.conflicts[0].severity == "medium"
+    assert malformed_result.conflicts[0].explanation
+    assert malformed_result.conflicts[0].clarification_question
+
 
